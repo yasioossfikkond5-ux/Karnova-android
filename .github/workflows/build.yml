@@ -13,10 +13,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check files
+      - name: Prepare source files
         run: |
-          test -f index.html || { echo "index.html not found in repo root"; exit 1; }
-          test -f icon.png || echo "icon.png not found, default icon will be used"
+          mkdir -p src
+          if [ -f index.html ]; then
+            cp index.html src/index.html
+            if [ -f icon.png ]; then cp icon.png src/icon.png; fi
+          else
+            ZIP=$(ls *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP" ]; then
+              echo "No index.html and no zip file found in the repo root"
+              exit 1
+            fi
+            echo "Extracting $ZIP"
+            mkdir -p unzipped
+            unzip -q -o "$ZIP" -d unzipped
+            IDX=$(find unzipped -name index.html | head -n 1)
+            if [ -z "$IDX" ]; then
+              echo "index.html not found inside $ZIP"
+              exit 1
+            fi
+            cp "$IDX" src/index.html
+            ICON=$(find unzipped -name icon.png | head -n 1)
+            if [ -n "$ICON" ]; then cp "$ICON" src/icon.png; fi
+          fi
+          ls -la src
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -32,7 +53,7 @@ jobs:
       - name: Create Capacitor project
         run: |
           mkdir -p www
-          cp index.html www/index.html
+          cp src/index.html www/index.html
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "Karnova" com.karnova.app --web-dir www
@@ -41,11 +62,11 @@ jobs:
       - name: Generate app icons
         continue-on-error: true
         run: |
-          test -f icon.png || exit 0
+          if [ ! -f src/icon.png ]; then echo "No icon, skipping"; exit 0; fi
           IM=$(command -v magick || command -v convert)
           mkdir -p assets
-          $IM icon.png -resize 1024x1024 assets/icon-only.png
-          $IM icon.png -resize 676x676 -background none -gravity center -extent 1024x1024 assets/icon-foreground.png
+          $IM src/icon.png -resize 1024x1024 assets/icon-only.png
+          $IM src/icon.png -resize 676x676 -background none -gravity center -extent 1024x1024 assets/icon-foreground.png
           $IM -size 1024x1024 xc:'#0F1821' assets/icon-background.png
           npm install --save-dev @capacitor/assets
           npx capacitor-assets generate --android
