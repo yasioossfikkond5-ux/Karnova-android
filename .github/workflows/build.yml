@@ -1,0 +1,67 @@
+name: Karnova Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check files
+        run: |
+          test -f index.html || { echo "index.html not found in repo root"; exit 1; }
+          test -f icon.png || echo "icon.png not found, default icon will be used"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Create Capacitor project
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Karnova" com.karnova.app --web-dir www
+          npx cap add android
+
+      - name: Generate app icons
+        continue-on-error: true
+        run: |
+          test -f icon.png || exit 0
+          IM=$(command -v magick || command -v convert)
+          mkdir -p assets
+          $IM icon.png -resize 1024x1024 assets/icon-only.png
+          $IM icon.png -resize 676x676 -background none -gravity center -extent 1024x1024 assets/icon-foreground.png
+          $IM -size 1024x1024 xc:'#0F1821' assets/icon-background.png
+          npm install --save-dev @capacitor/assets
+          npx capacitor-assets generate --android
+
+      - name: Sync web files
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karnova-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
