@@ -5,39 +5,38 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Prepare source files
+      - name: Extract complete web app
+        shell: bash
         run: |
-          mkdir -p src
-          if [ -f index.html ]; then
-            cp index.html src/index.html
-            if [ -f icon.png ]; then cp icon.png src/icon.png; fi
-          else
-            ZIP=$(ls *.zip 2>/dev/null | head -n 1)
-            if [ -z "$ZIP" ]; then
-              echo "No index.html and no zip file found in the repo root"
-              exit 1
-            fi
-            echo "Extracting $ZIP"
-            mkdir -p unzipped
-            unzip -q -o "$ZIP" -d unzipped
-            IDX=$(find unzipped -name index.html | head -n 1)
-            if [ -z "$IDX" ]; then
-              echo "index.html not found inside $ZIP"
-              exit 1
-            fi
-            cp "$IDX" src/index.html
-            ICON=$(find unzipped -name icon.png | head -n 1)
-            if [ -n "$ICON" ]; then cp "$ICON" src/icon.png; fi
+          set -e
+          ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+          if [ -z "$ZIP" ]; then
+            echo "No ZIP file found in repository root"
+            exit 1
           fi
-          ls -la src
+          mkdir extracted
+          unzip -q "$ZIP" -d extracted
+          INDEX="$(find extracted -type f -name index.html | head -n 1)"
+          if [ -z "$INDEX" ]; then
+            echo "index.html not found in the ZIP"
+            exit 1
+          fi
+          WEB_ROOT="$(dirname "$INDEX")"
+          mkdir -p www
+          cp -a "$WEB_ROOT"/. www/
+          echo "Web files copied:"
+          find www -maxdepth 3 -type f | sort | head -200
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -52,24 +51,22 @@ jobs:
 
       - name: Create Capacitor project
         run: |
-          mkdir -p www
-          cp src/index.html www/index.html
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "Karnova" com.karnova.app --web-dir www
           npx cap add android
 
-      - name: Generate app icons
+      - name: Generate Android app icon
         continue-on-error: true
         run: |
-          if [ ! -f src/icon.png ]; then echo "No icon, skipping"; exit 0; fi
-          IM=$(command -v magick || command -v convert)
-          mkdir -p assets
-          $IM src/icon.png -resize 1024x1024 assets/icon-only.png
-          $IM src/icon.png -resize 676x676 -background none -gravity center -extent 1024x1024 assets/icon-foreground.png
-          $IM -size 1024x1024 xc:'#0F1821' assets/icon-background.png
-          npm install --save-dev @capacitor/assets
-          npx capacitor-assets generate --android
+          if [ -f extracted/icon.png ]; then
+            mkdir -p assets
+            cp extracted/icon.png assets/icon.png
+            npm install --save-dev @capacitor/assets
+            npx capacitor-assets generate --android
+          else
+            echo "icon.png not found at ZIP root; using default Android icon"
+          fi
 
       - name: Sync web files
         run: npx cap sync android
